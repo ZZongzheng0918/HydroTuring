@@ -1,0 +1,48 @@
+name: Verify routing archives for issue 273
+on:
+  push:
+    branches: [check/froude-273]
+permissions:
+  contents: read
+jobs:
+  archive:
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [rvic, mizuroute, wflow_sbm, remaining]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3b0f629deb447c19a6f3a311326b5f6a02cffc7d
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -e '.[dev]'
+      - name: Record actual HydroTuring rows
+        shell: bash
+        env:
+          MODEL: ${{ matrix.model }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/report"
+          csv="$RUNNER_TEMP/report/$MODEL.csv"
+          if [[ "$MODEL" = remaining ]]; then
+            for file in models/*/model.yaml; do
+              model=$(basename "$(dirname "$file")")
+              case "$model" in reference_*|_*|wflow_sbm|rvic|mizuroute) continue;; esac
+              ht run --model "$model" --probe momentum/froude-similarity --gate-seeds --csv "$csv" || [[ $? = 1 ]]
+            done
+          else
+            ht run --model "$MODEL" --probe momentum/froude-similarity --gate-seeds --runner docker --csv "$csv" --json "$RUNNER_TEMP/report/$MODEL.json"
+          fi
+          cat "$csv"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rows-${{ matrix.model }}
+          path: ${{ runner.temp }}/report/
+          if-no-files-found: error
+          retention-days: 15
